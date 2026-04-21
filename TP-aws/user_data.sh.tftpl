@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf update -y
+dnf install -y docker git
+systemctl enable --now docker
+
+workdir="/opt/${project_name}"
+repodir="$workdir/nodejs-demoapp"
+network_name="${project_name}-net"
+app_container_name="${project_name}-app"
+redis_container_name="${project_name}-redis"
+
+mkdir -p "$workdir"
+rm -rf "$repodir"
+git clone --depth 1 "${app_repo_url}" "$repodir"
+
+cd "$repodir"
+docker pull "${redis_image}"
+docker build -t "${project_name}:latest" -f build/Dockerfile .
+
+docker network inspect "$network_name" >/dev/null 2>&1 || docker network create "$network_name"
+
+docker rm -f "$redis_container_name" >/dev/null 2>&1 || true
+docker run -d \
+  --name "$redis_container_name" \
+  --restart unless-stopped \
+  --network "$network_name" \
+  "${redis_image}"
+
+docker rm -f "$app_container_name" >/dev/null 2>&1 || true
+docker run -d \
+  --name "$app_container_name" \
+  --restart unless-stopped \
+  --network "$network_name" \
+  -e REDIS_SESSION_HOST="$redis_container_name" \
+  -p 80:${app_container_port} \
+  "${project_name}:latest"
